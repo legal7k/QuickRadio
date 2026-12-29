@@ -44,3 +44,11 @@ Copy build/Release/QuickRadio.asi into plugins for local testing. Build checks u
 ### Credits
 
 QuickRadio by **legal7k**. Vehicle tuning adapted from Radio Wheel by qub3d2. VISE public interface by letilav0. See [Radio Wheel notice](LICENSE-RadioWheel.txt) and [VISE notice](LICENSE-VISE.txt). Third-party notices apply to their respective components.
+
+## Support my work
+
+If you enjoy QuickRadio, you can support development with any amount of **Bitcoin (BTC, on-chain)**. Thank you!
+
+```text
+bc1q8pf50995qezdpjhgcsqpgt69fhaq9w72f8xyxa
+```
