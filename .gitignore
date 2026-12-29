@@ -1,0 +1,15 @@
+/build/
+/SDK/
+*.asi
+*.lib
+*.dll
+*.pdb
+*.log
+*.zip
+*.dmp
+*.ttf
+*.otf
+*.png
+*.env
+.vs/
+scripts/QuickRadioUI/
