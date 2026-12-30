@@ -7,7 +7,30 @@
 
 #include "preview.h"
 #include "menugate.h"
+#include <windows.h>
+static bool keys[256]{};
+struct RadioKeyboard {
+    int last=3;
+    int sample(bool enabled){
+        auto down=[](int vk){return ((keys[vk]?0x8000:0)&0x8000)!=0;};
+        int held=(down('Q')?1:0)|(down('E')?2:0);
+        int edge=held & ~last;
+        last=held;
+        if(!enabled || held==3 || down(VK_CONTROL) || down(VK_MENU) ||
+           down(VK_LWIN) || down(VK_RWIN) || down(VK_TAB) || down('K'))return 0;
+        return edge==1?-1:edge==2?1:0;
+    }
+};
+static bool testKeys(){
+    RadioKeyboard k;
+    auto step=[&](bool q,bool e,bool allow=true){keys['Q']=q;keys['E']=e;return k.sample(allow);};
+    if(step(0,0)||step(1,0)!=-1||step(1,0)||step(0,0)||step(0,1)!=1||step(0,1)||step(0,0))return false;
+    if(step(1,1)||step(0,0)||step(1,0,false)||step(1,0)||step(0,0))return false;
+    keys[VK_TAB]=true; return !step(0,1);
+}
 int main(){
+    if(!testKeys())return 1;
+    puts("Keyboard Q/E tests passed");
  ActiveLeft pair;
  if(pair.sample(10,-1,350)||pair.sample(40,0,350)||!pair.sample(130,-1,350))return 121;
  if(pair.sample(450,0,350)||pair.sample(850,-1,350))return 122;

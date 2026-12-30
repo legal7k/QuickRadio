@@ -18,16 +18,16 @@ Switch stations without opening the radio selector. A six-second HUD shows the s
 
 ### Install
 
-1. Use an existing compatible installation with ViceHook and VISE 1.2.0, Luau and HUD enabled. Target game build 1.0.2.1 only. This experimental plugin accesses game memory and may crash on an incompatible build. Use offline, save first and back up existing mod files.
-2. Close the game and launcher. Download the **QuickRadio-v0.9.2-win64.zip** release asset and compare its SHA-256 with the release notes. The source archive does not contain the compiled plugin.
+1. Use an existing compatible installation with ViceHook and VISE 1.2.2, Luau and HUD enabled. Target game build 1.0.2.1 only. This experimental plugin accesses game memory and may crash on an incompatible build. Use offline, save first and back up existing mod files.
+2. Close the game and launcher. Download the **QuickRadio-v0.9.9-win64.zip** release asset and compare its SHA-256 with the release notes. The source archive does not contain the compiled plugin.
 3. Copy the contents of **plugins** and **scripts** to the corresponding folders in the launcher directory. Preserve any existing QuickRadio.ini if you have customized it.
-4. Enter a vehicle with a working radio, switch it on and tap right. The public build defaults to text with the VISE font. Some stations have no track metadata. VISE chooses the rendering mode. For this VISE setup, forcing internal rendering with frame_gen_compat = off in the vise section of vise.ini disables frame generation. The mod never edits that setting.
+4. Enter a vehicle with a working radio, switch it on and tap right. Use Q for the previous station and E for the next. Avoid conflicting vehicle bindings. Some stations have no track metadata. VISE chooses the rendering mode. For this VISE setup, forcing internal rendering with frame_gen_compat = off in the vise section of vise.ini disables frame generation. The mod never edits that setting.
 
 In plugins/QuickRadio.ini, HoldMs defaults to 250 and DoubleMs to 350. To uninstall, close the game and remove only QuickRadio.asi, QuickRadio.ini and QuickRadio.luau from their respective folders. Restore any prior versions you backed up.
 
-### Optional local customization
+### Station artwork and typography
 
-With the game closed, edit useCustomFont and useLogos in scripts/QuickRadio.luau independently. Supply your own permitted font at scripts/QuickRadioUI/Bold.ttf and your own square PNGs named with the eight uppercase hexadecimal digits of each station ID in the same directory. The ID table is in the script. Neither option is required.
+QuickRadio reads station logos and the condensed game font from your local installation through VISE. The text waits up to 300 ms for the logo, then appears alone if needed. No QuickRadioUI folder is required. The 0.9.9 HUD ships with the tested 0.9.4 native plugin.
 
 ### Build and review
 
@@ -39,7 +39,7 @@ cmake --build build --config Release
 ./build/Release/Checks.exe
 ~~~
 
-Copy build/Release/QuickRadio.asi into plugins for local testing. Build checks use SHA-256 fingerprints. The plugin reads local control state, changes radio requests in the running game and sends HUD events to the local Luau script. No telemetry is implemented. Avoid posting unredacted logs or crash dumps.
+Copy build/Release/QuickRadio.asi into plugins for local testing. The plugin checks the radio code against the supported build. The plugin reads local control state, changes radio requests in the running game and sends HUD events to the local Luau script. No telemetry is implemented. Avoid posting unredacted logs or crash dumps.
 
 ### Credits
 

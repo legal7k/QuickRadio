@@ -1,4 +1,4 @@
-// QuickRadio 0.9.2 public. Vehicle tuning adapted from Radio Wheel (MIT).
+// QuickRadio 0.6.2 native. Vehicle tuning adapted from Radio Wheel (MIT).
 #include <windows.h>
 #include "natives.h"
 
@@ -16,7 +16,7 @@
 #include <algorithm>
 
 #include "events.h"
-#include <bcrypt.h>
+#include "srcblock.h"
 #include "look.h"
 namespace {
 
@@ -28,7 +28,21 @@ std::string g_dir;  // the folder of RadioWheel.asi, with a trailing backslash
 int g_method = 0;  // 0: not tried yet; 1: doesn't work; 2: the request list works
 // ---- log and ini -------------------------------------------------------------------------------------------
 
-void logf(const char*, ...) {}
+void logf(const char* fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    std::string path = g_dir + "QuickRadio.log";
+    if (FILE* f = fopen(path.c_str(), "a")) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        fprintf(f, "%02d:%02d:%02d %s\n", t.wHour, t.wMinute, t.wSecond, line);
+        fclose(f);
+    }
+    logLine((std::string("QuickRadio: ") + line).c_str());
+}
 
 std::string iniPath() { return g_dir + "QuickRadio.ini"; }
 
@@ -76,27 +90,39 @@ bool readable(const void* p, size_t n) {
     return true;
 }
 
-struct Fingerprint { ULONG size; unsigned char sha[32]; };
-static bool matchesBuild(unsigned char* p, const Fingerprint& check) {
-    if(!readable(p,check.size))return false;
-    BCRYPT_ALG_HANDLE alg=nullptr;
-    if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return false;
-    unsigned char digest[32]{};
-    auto status=BCryptHash(alg,nullptr,0,p,check.size,digest,sizeof digest);
-    BCryptCloseAlgorithmProvider(alg,0);
-    return status>=0 && std::memcmp(digest,check.sha,32)==0;
-}
-struct Site { uint32_t rva; Fingerprint check; };
-const Site kSites[] = {
-    {0x4C083B0, {40, {27,219,246,92,142,132,57,107,113,2,9,72,208,36,76,69,148,49,184,148,195,162,130,141,205,91,115,216,57,241,8,145}}},
-    {0x4FD4560, {47, {13,178,224,189,97,74,80,184,54,10,152,19,146,188,65,17,194,7,22,240,139,87,243,203,13,247,163,31,254,10,186,72}}},
-    {0x4FD45B0, {12, {3,221,170,167,182,114,172,8,207,49,29,103,209,166,96,67,128,155,249,210,244,85,213,16,119,67,28,235,171,87,95,225}}},
-    {0x5335960, {16, {127,55,236,251,163,163,46,31,73,49,31,100,136,204,81,172,119,211,245,15,93,179,141,71,145,108,198,167,73,144,75,163}}},
-    {0x2432456, {14, {19,235,228,95,54,127,118,105,62,58,213,141,241,106,254,135,48,126,191,223,108,139,15,39,137,216,96,48,178,127,227,209}}},
-    {0x5259E40, {25, {93,205,207,25,45,84,174,132,176,35,89,62,215,151,151,58,52,31,150,202,74,132,92,51,131,103,171,239,169,245,195,66}}},
-    {0x5259D40, {25, {18,40,150,6,231,119,159,108,137,169,201,145,182,242,121,97,116,83,177,57,17,17,126,43,234,138,204,69,132,170,181,157}}},
-    {0x24323AF, {28, {208,32,168,187,210,208,183,18,28,47,223,193,55,193,124,30,195,62,141,233,24,125,16,21,254,254,21,4,125,140,35,139}}},
+struct Site {
+    uint32_t rva;
+    std::vector<unsigned char> code;
 };
+// Build 1.0.2.1's code at each place the offsets and calls below come from.
+const Site kSites[] = {
+    // the player's own radio on?: rax = [audio global]; ecx = [rax+0xFA0]; rdx = [rax+0xFA8]; call lookup;
+    // al = [result+0x3D7]
+    {0x4C083B0, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x05, 0x3D, 0x4A, 0xF5, 0x05, 0x8B, 0x88, 0xA0, 0x0F, 0x00,
+                 0x00, 0x48, 0x8B, 0x90, 0xA8, 0x0F, 0x00, 0x00, 0xE8, 0xE3, 0xC1, 0x3C, 0x00, 0x48, 0x85, 0xC0,
+                 0x74, 0x08, 0x8A, 0x80, 0xD7, 0x03, 0x00, 0x00}},
+    // the emitter the player hears, the one GET_PLAYER_RADIO_STATION_INDEX reads (+0x1C0): the player's own
+    // when its radio is on (+0x3D7), otherwise the one on the entity at audio global +0xF90 (the vehicle)
+    {0x4FD4560, {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x8B, 0x89, 0xA0, 0x0F, 0x00, 0x00, 0x48, 0x8B,
+                 0x96, 0xA8, 0x0F, 0x00, 0x00, 0xE8, 0x36, 0x00, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x09, 0x80,
+                 0xB8, 0xD7, 0x03, 0x00, 0x00, 0x00, 0x75, 0x11, 0x48, 0x8B, 0x8E, 0x90, 0x0F, 0x00, 0x00}},
+    // the lookup of the player's own emitter
+    {0x4FD45B0, {0x4C, 0x8B, 0x05, 0x81, 0x28, 0xB8, 0x05, 0xE9, 0x64, 0x00, 0x00, 0x00}},
+    // station by index: count at +0x840, pointers at +0x40
+    {0x5335960, {0x39, 0x91, 0x40, 0x08, 0x00, 0x00, 0x76, 0x08, 0x89, 0xD0, 0x48, 0x8B, 0x44, 0xC1, 0x40, 0xC3}},
+    // emitter update: current +0x1C0 against requested +0x1D0
+    {0x2432456, {0x48, 0x8B, 0x86, 0xC0, 0x01, 0x00, 0x00, 0x48, 0x8B, 0xBE, 0xD0, 0x01, 0x00, 0x00}},
+    // the station request resolver: list count +0x294, list +0x298
+    {0x5259E40, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0xB9, 0x94, 0x02, 0x00, 0x00, 0x00, 0x48, 0x89, 0xD0,
+                 0x74, 0x70, 0x48, 0x8B, 0x91, 0x98, 0x02, 0x00, 0x00}},
+    // the on/off request resolver: list count +0x2B4, list +0x2B8 (0x14-byte records, value first)
+    {0x5259D40, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0xB9, 0xB4, 0x02, 0x00, 0x00, 0x00, 0x48, 0x89, 0xD0,
+                 0x74, 0x59, 0x48, 0x8B, 0x91, 0xB8, 0x02, 0x00, 0x00}},
+    // emitter update: +0x200 == 1 turns the radio on, == 2 off (into +0x3D7)
+    {0x24323AF, {0x8B, 0x86, 0x00, 0x02, 0x00, 0x00, 0x83, 0xF8, 0x01, 0x74, 0x09, 0x83, 0xF8, 0x02, 0x75, 0x0C,
+                 0x31, 0xC0, 0xEB, 0x02, 0xB0, 0x01, 0x88, 0x86, 0xD7, 0x03, 0x00, 0x00}},
+};
+
 unsigned char* g_base;
 bool g_sitesOk;
 
@@ -105,7 +131,7 @@ bool checkSites() {
     if (!g_base) return false;
     for (auto& s : kSites) {
         unsigned char* p = g_base + s.rva;
-        if (!matchesBuild(p,s.check)) {
+        if (!readable(p, s.code.size()) || memcmp(p, s.code.data(), s.code.size()) != 0) {
             logf("code at rva 0x%X isn't build 1.0.2.1's: switching is off", s.rva);
             return false;
         }
@@ -215,7 +241,8 @@ bool ask(int target, Asked& a) {
     Entry st = firstEntry(r.emitter, 0x294, 0x298, 0x18);
     Entry on = firstEntry(r.emitter, 0x2B4, 0x2B8, 0x14);
     if (!st.rec || !on.rec) {
-        logf("empty request list");
+        logf("tune to %d: a request list is empty (station %p, on/off %p)", target, static_cast<void*>(st.rec),
+             static_cast<void*>(on.rec));
         return false;
     }
     a.station = reinterpret_cast<unsigned char**>(st.rec);
@@ -244,7 +271,7 @@ bool ask(int target, Asked& a) {
 bool ready(Entity& car){
     DWORD pid=0; GetWindowThreadProcessId(GetForegroundWindow(),&pid);
     if(pid!=GetCurrentProcessId()){logf("not foreground");return false;} if(auto screen=menus::screen(g_base)){logf("screen: %s",screen);return false;} if(!CAM::IS_SCREEN_FADED_IN()){logf("screen faded");return false;}
-    if(!inRadioVehicle()){logf("vehicle without radio");return false;} if(AUDIO::IS_RADIO_RETUNING()){logf("retuning");return false;}
+    if(!inRadioVehicle()){return false;} if(AUDIO::IS_RADIO_RETUNING()){return false;}
     auto ped=PLAYER::PLAYER_PED_ID();
     car=PED::GET_VEHICLE_PED_IS_USING(ped,FALSE);
     return car.valid() && PED::IS_PED_SITTING_IN_VEHICLE(ped,car)
@@ -305,11 +332,24 @@ static void handleActiveLeft(ActiveLeft& pair,Entity car,int key,ULONGLONG now,U
         logf("QR92 active left pair: requested vehicle radio on");
     }
 }
+struct RadioKeyboard {
+    int last=3;
+    int sample(bool enabled){
+        auto down=[](int vk){return (GetAsyncKeyState(vk)&0x8000)!=0;};
+        int held=(down('Q')?1:0)|(down('E')?2:0);
+        int edge=held & ~last;
+        last=held;
+        if(!enabled || held==3 || down(VK_CONTROL) || down(VK_MENU) ||
+           down(VK_LWIN) || down(VK_RWIN) || down(VK_TAB) || down('K'))return 0;
+        return edge==1?-1:edge==2?1:0;
+    }
+};
 void scriptMain(){
+    RadioKeyboard keyboard;
     RadioPanel preview;
-    logf("QuickRadio 0.9.2 start");
+    logf("QuickRadio 0.9.4 Q/E start");
     g_sitesOk=checkSites();
-    static const bool screens = g_sitesOk && matchesBuild(g_base + 0x1D6990, {6, {135,246,100,113,2,191,102,189,219,225,49,211,100,252,115,5,120,24,143,19,149,57,150,209,147,22,1,218,255,156,49,167}});
+    static const bool screens = g_sitesOk && memcmp(g_base + 0x1D6990, "\x88\x51\x41\x8B\x41\x1C", 6) == 0;
     if(!screens){logf("unsupported build, no tuning");for(;;) WAIT(1000);}
     Taps taps; ActiveLeft pair;
     auto cfg=iniPath();
@@ -322,7 +362,7 @@ void scriptMain(){
         WAIT(0);
         bool wasPreview=preview.index>=0;
         if(menuBusy(false) || padEvents.read(GetTickCount64())==2){
-            pair.reset(); queued=0; if(wasPreview)preview.cancel();
+            keyboard.sample(false); pair.reset(); queued=0; if(wasPreview)preview.cancel();
             taps.clear();continue;
         }
         indicators();
@@ -330,7 +370,7 @@ void scriptMain(){
         else pair.reset();
         preview.frame();
         int k=padEvents.read(GetTickCount64());
-        bool active=preview.index>=0; taps.active=active;
+        int kb=keyboard.sample(k==0); bool active=preview.index>=0; taps.active=active;
         static bool received=false, warned=false;
         static const auto began=GetTickCount64();
         if(!received && padEvents.stamp.load()){logf("VISE input online");received=true;}
@@ -339,7 +379,7 @@ void scriptMain(){
         if(active){
 
             int step=taps.update(GetTickCount64(),k,true);
-            queued=std::clamp(queued+step,-12,12);
+            queued=std::clamp(queued+step+kb,-12,12);
             if(!queued || AUDIO::IS_RADIO_RETUNING())continue;
             Entity car{};
             if(pair.until==0 && pair.released && !vh::invoke<BOOL>(0x2D6C7D8A73506B74ull,preview.vehicle,FALSE) && GetTickCount64()-pair.released<300)continue;
@@ -351,17 +391,17 @@ void scriptMain(){
         }else{
             queued=0;
             if(wasPreview){taps.clear();continue;}
-            if(!k && !taps.key && !taps.pending){taps.update(GetTickCount64(),0,true);continue;}
+            if(!kb && !k && !taps.key && !taps.pending){taps.update(GetTickCount64(),0,true);continue;}
             Entity car{};
             if(!ready(car)){taps.clear();continue;}
-            if(!taps.key && !taps.pending){original=car;from=heardStation();}
+            if(kb)taps.clear(); if(!taps.key && !taps.pending){original=car;from=heardStation();}
             if(original!=car){taps.clear();continue;}
-            d=taps.update(GetTickCount64(),k,true);
+            d=kb?kb:taps.update(GetTickCount64(),k,true);
             if(!d || from!=heardStation())continue;
         }
         int target=neighbor(from,AUDIO::GET_NUM_UNLOCKED_RADIO_STATIONS(),d);
         if(target<0 || g_method==1)continue;
-        logf("tap %d -> %d",from,target);
+        
         Asked request{};
         if(!ask(target,request)){
             logf("request refused; leaving radio unchanged");
@@ -379,7 +419,7 @@ void scriptMain(){
             int key=padEvents.read(tick);
             if(tick-requestedAt>1000 || key==2 || !allowHUD(original,true))permit=false;
             if(permit)handleActiveLeft(pair,original,key,tick,taps.gap);
-            if(permit)queued=std::clamp(queued+taps.update(tick,key,true),-12,12); else {queued=0;taps.clear();}
+            int extra=keyboard.sample(permit && key==0); if(permit)queued=std::clamp(queued+extra+taps.update(tick,key,true),-12,12); else {queued=0;taps.clear();}
             if(!inRadioVehicle() || PED::GET_VEHICLE_PED_IS_USING(PLAYER::PLAYER_PED_ID(),FALSE)!=original) break;
             if(stationIndex()==target){success=true;break;}
         }
@@ -388,7 +428,7 @@ void scriptMain(){
             g_method=1;
         } else {
             g_method=2;
-            logf("confirmed %d",target);
+            
             if(permit && allowHUD(original,true) && padEvents.read(GetTickCount64())!=2){
                 preview.start(original,target,vh::invoke<Hash>(0x383462BD52AD0E50ull,original));
             }
@@ -409,6 +449,7 @@ BOOL APIENTRY DllMain(HMODULE module,DWORD reason,LPVOID reserved){
     }
     return TRUE;
 }
+
 
 
 

@@ -21,13 +21,13 @@ using TextGetFn = bool (*)(void*, uint8_t, void*);
 bool textSiteOk() {
     static int ok = -1;
     if (ok < 0) {
-        static const Fingerprint a = {12, {218,237,95,176,10,236,119,201,67,14,200,160,102,3,68,182,220,57,118,125,76,142,22,139,153,181,209,90,168,34,88,166}};
-        static const Fingerprint b = {12, {117,214,181,81,208,247,109,232,24,4,96,166,35,185,102,191,183,112,118,97,54,97,95,122,248,125,39,129,242,195,246,9}};
+        static const unsigned char a[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x4C, 0x8D, 0x35};
+        static const unsigned char b[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53};
         // Another mod's hook on the inner lookup (VISE's text hook, a jmp at its start) is fine: the game's own
         // calls go through it too, and its answers (such as GTA6 Custom Radio's names) are what we want.
-        unsigned char* inner = g_base + 0x37580D0;
+        const unsigned char* inner = g_base + 0x37580D0;
         const bool hooked = (inner[0] == 0xFF && inner[1] == 0x25) || inner[0] == 0xE9;
-        ok = matchesBuild(g_base + 0xC3F5D0,a) && (hooked || matchesBuild(inner,b));
+        ok = memcmp(g_base + 0xC3F5D0, a, sizeof a) == 0 && (hooked || memcmp(inner, b, sizeof b) == 0);
         if (ok && hooked) logf("text lookup is hooked by another mod (VISE?); going through its hook");
         if (!ok) logf("text lookup code isn't the expected one; using plain station labels");
     }
@@ -64,11 +64,13 @@ struct Song {
 bool songSiteOk() {
     static int ok = -1;
     if (ok < 0) {
-        static const Fingerprint a = {5, {90,141,221,67,39,21,57,1,112,218,133,191,74,113,123,117,146,33,139,12,117,206,50,64,177,7,212,172,120,160,166,63}};
-        static const Fingerprint b = {20, {40,8,181,74,100,101,56,129,73,90,211,67,253,14,200,23,173,63,195,139,193,114,109,64,19,171,99,205,184,31,253,39}};
-        static const Fingerprint c = {17, {249,165,218,30,205,202,174,189,102,34,154,156,21,253,33,218,46,75,126,214,113,148,19,75,70,50,62,139,236,210,222,107}};
-        ok = matchesBuild(g_base + 0x5103000,a) && matchesBuild(g_base + 0x5103080,b) &&
-             matchesBuild(g_base + 0x2462C30,c);
+        static const unsigned char a[] = {0xE9, 0x2B, 0x00, 0x00, 0x00};
+        static const unsigned char b[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC,
+                                          0x28, 0x48, 0x8D, 0xB1, 0x58, 0x01, 0x00, 0x00};
+        static const unsigned char c[] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0x01,
+                                          0x48, 0x89, 0xCE, 0xFF, 0x90, 0x88, 0x00, 0x00, 0x00};
+        ok = memcmp(g_base + 0x5103000, a, sizeof a) == 0 && memcmp(g_base + 0x5103080, b, sizeof b) == 0 &&
+             memcmp(g_base + 0x2462C30, c, sizeof c) == 0;
         if (!ok) logf("current song code isn't the expected one; no track info");
     }
     return ok == 1;
@@ -119,7 +121,24 @@ static void sendHud(const std::string& json){
         {json.data(),static_cast<uint32_t>(json.size())},VISE_EVENT_EMIT_DEFERRED)!=VISE_OK)
         logf("native HUD event failed");
 }
+// VISE docs/ui/radio.md, GTA VI 1.0.2.1. Read only the current tile key.
+static uint64_t radioPicture(unsigned station) {
+    auto g=audioGlobal();
+    if(!g || !station)return 0;
+    struct Tile {uint32_t station,label; uint64_t key,reserved;};
+    static_assert(sizeof(Tile)==24);
+    __try {
+        const Tile* rows=nullptr; uint16_t count=0;
+        memcpy(&rows,g+8,8); memcpy(&count,g+16,2);
+        if(!rows || !count || count>256 || !readable(rows,count*sizeof(Tile)))return 0;
+        for(unsigned i=0;i<count;i++)
+            if(rows[i].station==station)return rows[i].key;
+    } __except(EXCEPTION_EXECUTE_HANDLER){return 0;}
+    return 0;
+}
 struct RadioPanel {
+    uint64_t tile=0;
+    unsigned lastSong=0;
     int index=-1;
     unsigned id=0;
     Entity vehicle{};
@@ -131,7 +150,7 @@ struct RadioPanel {
         sent=false;index=-1;
     }
     void start(Entity car,int station,unsigned key){
-        cancel(); id=key;
+        cancel(); id=key;tile=radioPicture(id);lastSong=0;
         vehicle=car;index=station;song={};
         end=GetTickCount64()+6000;next=end-5880;
     }
@@ -139,6 +158,8 @@ struct RadioPanel {
         Radio r{};
         if(!textSiteOk() || !songSiteOk() || !findRadio(index,r) || !r.station)return;
         auto number=songNumber(r.station);
+        if(number==lastSong && !song.title.empty() && !song.artist.empty())return;
+        lastSong=number;
         Song fresh;
         if(number>1){
             auto n=std::to_string(number);
@@ -146,8 +167,6 @@ struct RadioPanel {
             if(gameTextRaw(textHash(n+"S"),buf,sizeof buf,true))fresh.title=upper(buf);
             if(gameTextRaw(textHash(n+"A"),buf,sizeof buf,true))fresh.artist=upper(buf);
         }
-        if(song.title!=fresh.title || song.artist!=fresh.artist || next==end-5880)
-            logf("track %u %s / %s",number,fresh.title.c_str(),fresh.artist.c_str());
         song=fresh;
     }
     void frame(){
@@ -162,8 +181,8 @@ struct RadioPanel {
             Song old=song;
             read();next=now+300;
             if(!sent || old.title!=song.title || old.artist!=song.artist){
-                char prefix[96];
-                sprintf_s(prefix,"{\"station\":\"%08X\",\"ms\":%llu,\"title\":",id,end-now);
+                char prefix[144];
+                sprintf_s(prefix,"{\"station\":\"%08X\",\"tile\":\"0x%016llX\",\"ms\":%llu,\"title\":",id,tile,end-now);
                 sendHud(std::string(prefix)+qrQuoted(song.title)+",\"artist\":"+qrQuoted(song.artist)+"}");
                 sent=true;
             }
